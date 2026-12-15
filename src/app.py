@@ -1,9 +1,11 @@
 """Step 6 - Graphical user interface for the recommender (Streamlit).
 
 The page takes a user ID, and on a button click shows the 5 products the
-content-based model recommends, with their main content features. It uses
-exactly the model evaluated in evaluate.py: ContentBasedRecommender with
-its default settings, fitted on the training split.
+content-based model recommends, with their main content features. The ID
+can be chosen from a searchable drop-down list of all users, typed in by
+hand, or drawn at random with a button. It uses exactly the model evaluated
+in evaluate.py: ContentBasedRecommender with its default settings, fitted
+on the training split.
 
 Run:  streamlit run src/app.py
 """
@@ -53,8 +55,8 @@ def display_table(products, with_similarity):
                  column_config=column_config)
 
 
-def pick_example_user():
-    """Callback of the example button: put a random known ID in the input."""
+def pick_random_user():
+    """Callback of the random button: select a random known ID in the list."""
     rng = np.random.default_rng()
     st.session_state["user_id"] = str(rng.choice(model.user_ids))
 
@@ -66,22 +68,34 @@ st.caption("Amazon Reviews'23 - Electronics | TF-IDF product vectors + cosine "
            f"similarity | {len(model.user_ids):,} users, "
            f"{len(model.item_ids):,} products")
 
-user_id = st.text_input("User ID", key="user_id",
-                        placeholder="e.g. " + str(model.user_ids[0]))
+# Drop-down list of every user. It is searchable, and accept_new_options
+# lets the user also type an ID that is not in the list, so that an unknown
+# ID can be entered and is answered with an error message below.
+user_id = st.selectbox(
+    "User ID", options=list(model.user_ids), index=None, key="user_id",
+    accept_new_options=True,
+    placeholder="Select a user ID from the list, or type one",
+    help="Open the list and click a user, or type to search the list and "
+         "click a match. A complete ID can also be typed and confirmed "
+         "with Enter.")
 left, right, _ = st.columns([1, 1.4, 4])
 clicked = left.button("Recommend", type="primary", width="stretch")
-right.button("Example user ID", on_click=pick_example_user, width="stretch")
+right.button("Random user ID", on_click=pick_random_user, width="stretch")
 
 if clicked:
-    user_id = user_id.strip()
+    user_id = (user_id or "").strip()
     if not user_id:
-        st.warning("Please enter a user ID.")
+        st.warning("Please select or enter a user ID.")
     else:
         try:
             recommendations = model.recommend(user_id, k=config.TOP_K)
         except KeyError:
-            st.error(f"Unknown user ID: '{user_id}'. Enter an ID from the "
-                     "dataset, or press 'Example user ID'.")
+            # Not a known ID. If it is part of known IDs (the user typed a
+            # search text and pressed Enter), suggest them.
+            matches = [u for u in model.user_ids if user_id.upper() in u][:3]
+            hint = ("Did you mean: " + ", ".join(matches) + "?" if matches else
+                    "Select an ID from the list, or press 'Random user ID'.")
+            st.error(f"Unknown user ID: '{user_id}'. {hint}")
         except ValueError:
             st.warning("This user has no product rated "
                        f"{config.POSITIVE_THRESHOLD:g} stars or higher, so no "
