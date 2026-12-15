@@ -18,6 +18,10 @@
     Ligatures=TeX]
 \fi
 
+% Makes the repository URL, citations and cross-references clickable
+% without changing their appearance.
+\usepackage[hidelinks]{hyperref}
+
 \graphicspath{{figures/}}
 
 \begin{document}
@@ -263,7 +267,7 @@ The system is written in Python and organised as a small set of scripts that are
 \item \texttt{make\_figures.py} draws the figures of this paper.
 \item \texttt{app.py} is the graphical user interface.
 \end{itemize}
-The implementation relies on pandas for tabular data, on SciPy sparse matrices and scikit-learn \cite{pedregosa2011} for vectorisation, and on NLTK \cite{bird2009} for stemming. All random choices use a fixed seed, so every number in this paper can be reproduced.
+The implementation relies on pandas for tabular data, on SciPy sparse matrices and scikit-learn \cite{pedregosa2011} for vectorisation, and on NLTK \cite{bird2009} for stemming. All random choices use a fixed seed, so every number in this paper can be reproduced. The source code, the prepared data sample and the result tables are publicly available at \url{https://github.com/YakupTekeli/Amazon-Reviews-2023-Electronics}.
 
 \subsection{Efficiency}
 Product vectors and user profiles are stored as sparse matrices. The profiles of all users are obtained with one sparse matrix product between the weighted user--product matrix and the product matrix. Scoring is a product between the profile matrix and the transposed product matrix, computed in batches of 512 users so that the dense score matrix of a batch fits easily in memory. The five best products of each row are found with a partial sort, which is linear in the number of products. On a personal computer with 32~GB of memory, fitting the model on the 7,140 products takes about three seconds, and a single recommendation request takes about two milliseconds.
