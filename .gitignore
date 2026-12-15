@@ -1,0 +1,23 @@
+# Python environment and caches
+.venv/
+__pycache__/
+*.pyc
+
+# Raw data (6 GB): downloaded by src/download_data.py
+data/raw/
+
+# Intermediate metadata cache (288 MB): rebuilt by src/prepare_data.py
+data/processed/meta_5core.parquet
+
+# Local tools and editor settings
+tools/
+.claude/
+
+# LaTeX build files
+report/*.aux
+report/*.log
+report/*.out
+report/*.synctex.gz
+
+# Course document, not part of the project deliverables
+Instructor_Project_Guide.pdf

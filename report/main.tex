@@ -1,0 +1,449 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{url}
+\usepackage{iftex}
+% pdfLaTeX (the Overleaf default) already sets the text in Times. XeTeX-based
+% compilers such as Tectonic need the Times clone to be selected explicitly.
+\ifXeTeX
+  \usepackage{fontspec}
+  \setmainfont{texgyretermes}[Extension=.otf, UprightFont=*-regular,
+    BoldFont=*-bold, ItalicFont=*-italic, BoldItalicFont=*-bolditalic,
+    Ligatures=TeX]
+\fi
+
+\graphicspath{{figures/}}
+
+\begin{document}
+
+\title{A Content-Based Recommender System for Amazon Electronics Using TF-IDF Product Vectors and Recency-Weighted User Profiles}
+
+\author{\IEEEauthorblockN{%
+\begin{tabular}{c@{\hspace{2.2em}}c@{\hspace{2.2em}}c}
+L\"{u}tfiye Buse G\"{u}rdal & Yakup Tekeli & Sezgin Eren G\"{o}nc\"{u} \\
+210204009 & 230204022 & 200204042 \\
+{\footnotesize s210204009@ankarabilim.edu.tr} & {\footnotesize s230204022@ankarabilim.edu.tr} & {\footnotesize s200204042@ankarabilim.edu.tr}
+\end{tabular}}
+\IEEEauthorblockA{\textit{Department of Software Engineering, Faculty of Engineering and Architecture} \\
+\textit{Ankara Bilim \"{U}niversitesi}, Ankara, T\"{u}rkiye}
+}
+
+\maketitle
+
+\begin{abstract}
+This paper presents a content-based recommender system for consumer electronics built on the Electronics category of the Amazon Reviews'23 dataset. Each product is described by a single text document composed of its title, category path, brand, feature list and description. The documents are cleaned, stemmed and converted into TF-IDF vectors, and the similarity between products is measured with the cosine of the angle between their vectors. A user is represented by a recency-weighted mean of the vectors of the products he or she rated four or five stars, and the five unseen products closest to this profile are recommended. From 15.5 million ratings we derive a sample of 51,489 users, 7,140 products and 407,416 ratings, split per user by time into 80\% training and 20\% test data. On the test set the system reaches a Precision@5 of 0.0040, a Recall@5 of 0.0152 and a MAP@5 of 0.0079 when it has to choose among all 7,140 products, which is more than twenty times better than random recommendation but below a non-personalised popularity baseline. When each relevant product competes with 99 randomly sampled ones, the corresponding values are 0.047, 0.171 and 0.105. We analyse the effect of the content fields, of the term weighting and of the recency weighting, discuss why exact-match accuracy is low on this dataset, and present a graphical user interface that returns the recommendations for a given user ID.
+\end{abstract}
+
+\begin{IEEEkeywords}
+recommender systems, content-based filtering, TF-IDF, cosine similarity, Amazon reviews, top-N recommendation
+\end{IEEEkeywords}
+
+\section{Introduction}
+Online stores offer far more products than a customer can inspect. The Electronics category of Amazon alone contains about 1.6 million products in the dataset used in this work \cite{hou2024}. Recommender systems reduce this overload by ranking the products that a given customer is most likely to be interested in \cite{adomavicius2005}.
+
+Two families of methods dominate the field. Collaborative filtering predicts the preferences of a user from the behaviour of other users with similar histories. Content-based filtering, in contrast, uses the descriptions of the items themselves: it recommends items whose content resembles the content of the items the user liked in the past \cite{pazzani2007,lops2011}. Content-based methods have three practical advantages. They can recommend a product that nobody has rated yet, because only its description is needed. They do not depend on the data of other users. And every recommendation can be explained by pointing to the earlier purchases it resembles. Their main weakness is over-specialisation: the system tends to suggest more of the same and cannot discover interests that are not visible in the user's history \cite{lops2011}.
+
+This paper describes the design, implementation and evaluation of a content-based recommender for consumer electronics. The objectives of the project are (i) to turn the textual and categorical content of the products into numerical feature vectors, (ii) to compute the similarity between products, (iii) to generate five personalised recommendations for a given user, (iv) to evaluate the recommendations with Precision@5, Recall and Mean Average Precision (MAP), and (v) to make the system usable through a graphical user interface (GUI).
+
+The main contributions are the following.
+\begin{itemize}
+\item A complete and reproducible pipeline, from the raw 15.5 million ratings and the product metadata to a cleaned sample, a TF-IDF product model and a working GUI.
+\item A user profile in which recently liked products weigh more than old ones. The weighting parameter is selected on a validation split of the training data, and the test set is used only once for the final evaluation.
+\item An evaluation under two protocols, ranking among all products and ranking among 100 sampled candidates, together with random and popularity baselines and four ablated variants of the model.
+\item A candid discussion of why exact-match accuracy is low for content-based filtering on this dataset and of what the two protocols do and do not show.
+\end{itemize}
+
+The rest of the paper follows the usual order. Section~\ref{sec:data} describes the dataset and the sample. Section~\ref{sec:method} explains the preprocessing, vectorisation, similarity computation and recommendation steps. Section~\ref{sec:design} presents the software design and the GUI. Section~\ref{sec:results} reports the experiments, Section~\ref{sec:discussion} discusses them, and Section~\ref{sec:conclusion} concludes.
+
+\section{Dataset Description}
+\label{sec:data}
+
+\subsection{Source and Structure}
+We use Amazon Reviews'23, collected by the McAuley Lab at the University of California San Diego and published in 2024 \cite{hou2024}. The full collection contains 571.5 million reviews from 33 product categories, written between May 1996 and September 2023. This project uses the Electronics category, which contains 18.3 million users, 1.6 million products and 43.9 million ratings.
+
+The data consists of two kinds of records that are linked through the product identifier \texttt{parent\_asin}.
+\begin{itemize}
+\item \textit{User reviews.} Each record holds a user identifier, a product identifier, a star rating from 1 to 5, a Unix timestamp, the review title and text, the number of helpful votes and a verified-purchase flag. Only the first four fields are needed for this work.
+\item \textit{Product metadata.} Each record holds the product title, a main category, a hierarchical category path, a list of feature bullet points, a description, the store name, a dictionary of further details (which may contain the brand), the price, the average rating and the number of ratings.
+\end{itemize}
+
+The authors of the dataset also provide a ``5-core'' version in which every user and every product has at least five ratings and duplicated user--product pairs have been removed. We start from this version because users with fewer than five ratings cannot be split into meaningful training and test parts. It contains 1,641,026 users, 368,228 products and 15,473,536 ratings.
+
+\subsection{Data Quality}
+The 5-core rating file contains no missing values and no duplicated user--product pairs; our preparation script nevertheless checks both conditions and would remove such rows. Metadata is available for all 368,228 products, and no product lacks a title. Other fields are less complete: over the whole 5-core catalogue the description is empty for 44.0\% of the products, the feature list for 15.9\%, the category path for 5.0\% and the price for 55.7\%. There is no dedicated brand field; we take the brand from the details dictionary when present and from the store name otherwise, which leaves 0.2\% of the products without a brand.
+
+The ratings are strongly skewed towards positive values: 80.2\% of the 5-core ratings are four or five stars. The median user has seven ratings and the median product twelve.
+
+\subsection{Sampling}
+The complete 5-core data is too large for the dense user-by-product score matrices that a similarity-based recommender needs, so a sample is required. We draw 200,000 users uniformly at random and keep all their ratings. A random user sample is, however, no longer 5-core: the 200,000 users rated 285,370 different products, most of them only once or twice in the sample. A catalogue of products that almost nobody in the sample has rated makes both training and evaluation unreliable. We therefore re-apply the $k$-core filter to the sample. Products with fewer than 20 ratings and users with fewer than 5 ratings are removed repeatedly until no further change occurs.
+
+Table~\ref{tab:dataset} summarises the three stages. The final sample contains 51,489 users, 7,140 products and 407,416 ratings between June 2001 and September 2023. Its density is 0.11\%, about forty times the density of the 5-core data. It should be kept in mind that this filter favours frequently rated products, so the sample represents the popular part of the catalogue rather than its long tail.
+
+\begin{table}[t]
+\caption{Dataset Summary at Each Preparation Stage}
+\label{tab:dataset}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrr}
+\toprule
+Stage & Users & Products & Ratings & Density \\
+\midrule
+Electronics, 5-core & 1,641,026 & 368,228 & 15,473,536 & 0.0026\% \\
+Random user draw & 200,000 & 285,370 & 1,886,445 & 0.0033\% \\
+Final $k$-core sample & 51,489 & 7,140 & 407,416 & 0.1108\% \\
+\midrule
+\quad Training set (80\%) & 51,489 & 7,140 & 328,682 & \\
+\quad Test set (20\%) & 51,489 & 6,716 & 78,734 & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Properties of the Sample}
+Fig.~\ref{fig:dataset} shows the distribution of the ratings and of the number of ratings per user in the sample. Five-star ratings account for 70\% of all ratings and four-star ratings for 14\%, so 83.4\% of the ratings are positive under the threshold used in this work. A third of the users have exactly five ratings; the mean is 7.9 and the median 6. A product has between 20 and 2,651 ratings, with a median of 33.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_dataset.pdf}
+\caption{Properties of the final sample: (a) share of each star rating, (b) share of users by number of ratings.}
+\label{fig:dataset}
+\end{figure}
+
+The 7,140 products belong to 559 distinct category paths and 1,784 brands. Almost half of them (3,468) fall under \textit{Computers \& Accessories}, followed by \textit{Television \& Video} (678), \textit{Camera \& Photo} (604) and \textit{Headphones, Earbuds \& Accessories} (535). Table~\ref{tab:features} lists the content fields used by the recommender together with their completeness in the sample, and Table~\ref{tab:records} shows four example records.
+
+\begin{table}[t]
+\caption{Product Content Features in the Final Sample}
+\label{tab:features}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llrr}
+\toprule
+Field & Type & Empty & Tokens$^{\mathrm{a}}$ \\
+\midrule
+Title & text & 0.0\% & 16.6 \\
+Category path & categorical (hierarchy) & 5.6\% & 8.2 \\
+Brand & categorical & 0.7\% & 1.2 \\
+Feature list & text & 1.9\% & 79.5 \\
+Description & text & 37.7\% & 84.0 \\
+\midrule
+Price (not used) & numeric & 29.9\% & -- \\
+\bottomrule
+\multicolumn{4}{l}{$^{\mathrm{a}}$Mean number of tokens per product after text cleaning.}
+\end{tabular}
+\end{table}
+
+\begin{table*}[t]
+\caption{Sample Product Records}
+\label{tab:records}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{l p{5.9cm} p{5.0cm} p{2.1cm} r}
+\toprule
+Product ID & Title (shortened) & Category path (last levels) & Brand & Price (\$) \\
+\midrule
+B09Y27TPF3 & D-Link WiFi Range Extender, AC2000 Mesh Plug In Wall Signal Booster, Dual Band Wireless Repeater & Computers \& Accessories $>$ Networking Products $>$ Repeaters & D-Link & 59.77 \\
+B06XQYN77L & BESIGN Bluetooth Ground Loop Noise Isolator for Car Audio/Home Stereo System & Car \& Vehicle Electronics $>$ \ldots $>$ Noise Filters & BESIGN & 9.99 \\
+B07QN8HY56 & SENNHEISER Momentum 2.0 Wireless with Active Noise Cancellation -- Black & Headphones, Earbuds \& Accessories $>$ \ldots $>$ Over-Ear Headphones & Sennheiser Consumer Audio & 239.00 \\
+B00JWKZPWM & eTECH Collection 3 Pack of Clear Screen Protector for Apple iPad Air/iPad Air 2 & Computers \& Accessories $>$ Tablet Accessories $>$ Screen Protectors & E-tech & 6.99 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\section{Methodology}
+\label{sec:method}
+Fig.~\ref{fig:pipeline} gives an overview of the system. The upper row is executed once and produces the product vectors. The lower row is executed for every request and turns a user ID into five recommendations.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig_pipeline.pdf}
+\caption{Architecture of the recommender system. Top row: offline data preparation and product modelling. Bottom row: online recommendation for one user. The held-out test ratings are used only in the evaluation step.}
+\label{fig:pipeline}
+\end{figure*}
+
+\subsection{Data Preprocessing}
+\label{sec:preprocessing}
+The preprocessing consists of the following steps.
+
+\textit{1) Missing values and duplicates.} Rating rows with a missing field are dropped. If a user rated the same product more than once, only the most recent rating is kept. Neither case occurs in the 5-core file, but both checks remain in the pipeline.
+
+\textit{2) Inconsistent data.} The metadata fields come in different forms: strings, lists of strings or empty values. All of them are converted to plain strings; lists are joined and missing values become empty strings. Product text frequently contains HTML entities and tags, which are decoded and stripped. Prices that cannot be parsed as numbers are treated as missing.
+
+\textit{3) Feature selection.} Five content fields are used: title, category path, brand, feature list and description. The price is excluded because it is missing for 29.9\% of the sampled products. The average rating and the number of ratings are excluded because they describe the behaviour of other users and not the content of the product; using them would turn the system into a hybrid one.
+
+\textit{4) Text cleaning.} Each of the five fields is lowercased, every character that is not a letter or a digit is replaced by a space, and the text is tokenised on white space. Tokens of a single character and the 318 English stop words of scikit-learn \cite{pedregosa2011} are removed. The remaining tokens are reduced to their stems with the Snowball stemmer, an improved version of Porter's algorithm \cite{porter1980}, as implemented in NLTK \cite{bird2009}, so that, for example, \textit{charging}, \textit{charged} and \textit{charges} share the stem \textit{charg}. As an illustration, the title ``D-Link WiFi Range Extender, AC2000 Mesh Plug In Wall Signal Booster'' becomes ``link wifi rang extend ac2000 mesh plug wall signal booster''.
+
+\textit{5) Categorical features.} The category path and the brand are categorical attributes. They are converted to numerical form through the same bag-of-words representation as the text: every category level and every brand name becomes one or more terms of the vocabulary. This is equivalent to a weighted one-hot encoding in which two products that share a category level or a brand share a non-zero dimension.
+
+\subsection{Train/Test Division}
+\label{sec:split}
+The ratings of every user are sorted by time. The most recent 20\% (rounded, at least one rating) form the test set and the older 80\% the training set. A split by time is preferred to a random split because it matches the real task: the system has to predict what a user will like next from what he or she liked before. The division yields 328,682 training and 78,734 test ratings (80.7\% and 19.3\%).
+
+The training set is the only source of user information for the model: it defines the user profiles and the set of products that must not be recommended again. The test set is used exclusively for the final evaluation in Section~\ref{sec:results}. For the one hyper-parameter that is tuned, the training set is split once more in the same way into a fitting part and a validation part (Section~\ref{sec:validation}).
+
+\subsection{Feature Vectorisation}
+For every product the five cleaned fields are concatenated into one document. The documents are vectorised with TF-IDF \cite{salton1988,manning2008}, as implemented in scikit-learn \cite{pedregosa2011}. The weight of term $t$ in document $d$ is
+\begin{equation}
+w_{t,d} = \bigl(1 + \ln \mathrm{tf}_{t,d}\bigr)\left(\ln\frac{1+N}{1+\mathrm{df}_t} + 1\right),
+\label{eq:tfidf}
+\end{equation}
+where $\mathrm{tf}_{t,d}$ is the number of occurrences of $t$ in $d$, $\mathrm{df}_t$ is the number of documents that contain $t$ and $N = 7{,}140$ is the number of products. The first factor is the sublinear term frequency, which prevents very long descriptions from dominating. The second factor is the smoothed inverse document frequency, which gives a high weight to terms that occur in few products and are therefore discriminative.
+
+The vocabulary consists of single stems and pairs of adjacent stems (unigrams and bigrams), so that expressions such as \textit{noise cancel} or \textit{wall mount} are kept as units. Terms that occur in a single product or in more than half of the products are discarded, and the vocabulary is limited to the 100,000 most frequent terms. Table~\ref{tab:params} lists the settings. Finally every product vector $\mathbf{x}_i$ is scaled to unit Euclidean length. The result is a sparse $7{,}140 \times 100{,}000$ matrix with 192 non-zero entries per product on average.
+
+\begin{table}[t]
+\caption{Settings of the Final Model}
+\label{tab:params}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{l p{4.7cm}}
+\toprule
+Setting & Value \\
+\midrule
+Content fields & title, categories, brand, features, description \\
+Term weighting & TF-IDF, sublinear TF, smoothed IDF \\
+N-gram range & unigrams and bigrams \\
+Min. document frequency & 2 products \\
+Max. document frequency & 50\% of the products \\
+Vocabulary size & 100,000 terms \\
+Vector normalisation & unit Euclidean length \\
+Positive rating threshold & 4 stars \\
+Recency decay $\gamma$ & 0.25 (selected on validation data) \\
+Recommendations per user & 5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Similarity Computation}
+The similarity between two products $i$ and $j$ is the cosine of the angle between their vectors,
+\begin{equation}
+\mathrm{sim}(i,j) = \frac{\mathbf{x}_i \cdot \mathbf{x}_j}{\lVert \mathbf{x}_i \rVert \, \lVert \mathbf{x}_j \rVert} = \mathbf{x}_i \cdot \mathbf{x}_j ,
+\label{eq:cosine}
+\end{equation}
+where the second equality holds because the vectors have unit length. Since all TF-IDF weights are non-negative, the similarity lies between 0 (no common term) and 1 (identical direction). Cosine similarity depends on the direction of the vectors and not on their length, which makes a product with a short description comparable to one with a long description \cite{manning2008}. With unit vectors, the similarities between one vector and all products are obtained with a single sparse matrix--vector product.
+
+\subsection{User Profile}
+A user $u$ is represented in the same vector space as the products. Let $L_u = (i_0, i_1, \ldots)$ be the products that $u$ rated with at least four stars in the training set, ordered from the most recent ($i_0$) to the oldest. The profile is the weighted sum
+\begin{equation}
+\mathbf{p}_u = \frac{\sum_{r \ge 0} \gamma^{\,r}\, \mathbf{x}_{i_r}}{\bigl\lVert \sum_{r \ge 0} \gamma^{\,r}\, \mathbf{x}_{i_r} \bigr\rVert},
+\label{eq:profile}
+\end{equation}
+with a recency decay $\gamma \in [0,1]$. For $\gamma = 1$ the profile is the plain mean of all liked products, as in the classical content-based approach \cite{pazzani2007}. For $\gamma = 0$ only the most recent liked product counts. Values in between let the whole history contribute while giving more weight to the user's current interest. The value $\gamma = 0.25$ used in the final model was selected on validation data (Section~\ref{sec:validation}). Products rated with three stars or fewer do not enter the profile.
+
+\subsection{Recommendation Generation}
+Given a user ID, the recommendation proceeds in five steps.
+\begin{enumerate}
+\item \textit{Identify the preferences.} The profile $\mathbf{p}_u$ of the user is looked up.
+\item \textit{Find similar products.} The score of every product $j$ is its cosine similarity to the profile, $s(u,j) = \mathbf{p}_u \cdot \mathbf{x}_j$.
+\item \textit{Exclude known products.} Every product the user rated in the training set, whether liked or not, is removed from the candidates, so that only new products are recommended.
+\item \textit{Rank.} The remaining products are sorted by decreasing score.
+\item \textit{Return the top five.} The five best products are returned together with their similarity scores.
+\end{enumerate}
+A user without any liked product in the training set has no profile; this applies to 423 of the 51,489 users. The system reports this case instead of producing arbitrary recommendations.
+
+\section{System Design}
+\label{sec:design}
+
+\subsection{Software Architecture}
+The system is written in Python and organised as a small set of scripts that are run in order. All paths and parameters are defined once in a configuration module, so that the evaluation, the figures and the GUI use exactly the same settings.
+\begin{itemize}
+\item \texttt{download\_data.py} downloads the 5-core rating file and the product metadata of the Electronics category.
+\item \texttt{prepare\_data.py} performs the cleaning, sampling, splitting and text preprocessing of Section~\ref{sec:preprocessing} and stores the products, the training set and the test set.
+\item \texttt{recommender.py} contains the model class. Its \texttt{fit} method builds the TF-IDF matrix and the user profiles; its \texttt{recommend} method returns the top five products for a user ID.
+\item \texttt{validate\_profile.py} selects the recency decay on a validation split of the training set.
+\item \texttt{evaluate.py} computes the metrics of all models on the test set.
+\item \texttt{make\_figures.py} draws the figures of this paper.
+\item \texttt{app.py} is the graphical user interface.
+\end{itemize}
+The implementation relies on pandas for tabular data, on SciPy sparse matrices and scikit-learn \cite{pedregosa2011} for vectorisation, and on NLTK \cite{bird2009} for stemming. All random choices use a fixed seed, so every number in this paper can be reproduced.
+
+\subsection{Efficiency}
+Product vectors and user profiles are stored as sparse matrices. The profiles of all users are obtained with one sparse matrix product between the weighted user--product matrix and the product matrix. Scoring is a product between the profile matrix and the transposed product matrix, computed in batches of 512 users so that the dense score matrix of a batch fits easily in memory. The five best products of each row are found with a partial sort, which is linear in the number of products. On a personal computer with 32~GB of memory, fitting the model on the 7,140 products takes about three seconds, and a single recommendation request takes about two milliseconds.
+
+\subsection{Graphical User Interface}
+The GUI is a web application built with Streamlit \cite{streamlit}. It loads the stored sample, fits the same model class with the same settings as the evaluation, and keeps the fitted model in memory. Fig.~\ref{fig:gui} shows the interface. The user enters a user ID and presses the \textit{Recommend} button. The application then displays the five recommended products with their identifier, title, category path, brand, price, average rating and cosine similarity to the profile. Below the recommendations it lists the products that the user liked, most recent first, with the weight of each product in the profile, so that the reason for a recommendation is visible. In the example of Fig.~\ref{fig:gui}, the most recent liked product of the user is a television wall mount, and the system recommends five other wall mounts.
+
+Invalid input is handled explicitly. An empty input produces a request to enter a user ID, an unknown ID produces an error message, and a known user without any liked product produces a message that no profile can be built. Since Amazon user identifiers are long random strings, a second button fills the input field with a randomly chosen valid ID.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.76\textwidth, trim=50 0 62 62, clip]{gui_screenshot.jpg}
+\caption{Graphical user interface: the five recommendations generated for a sample user ID, followed by the liked products on which they are based.}
+\label{fig:gui}
+\end{figure*}
+
+\section{Experimental Results and Evaluation}
+\label{sec:results}
+
+\subsection{Evaluation Metrics}
+A test product is called \textit{relevant} for a user if the user rated it with at least four stars. Let $R_u$ be the set of relevant test products of user $u$ and let $\mathrm{rel}_u(i) \in \{0,1\}$ indicate whether the recommendation at rank $i$ is in $R_u$. For lists of length $K = 5$ we report
+\begin{align}
+\mathrm{Precision@}K &= \frac{1}{K}\sum_{i=1}^{K} \mathrm{rel}_u(i), \\
+\mathrm{Recall@}K &= \frac{1}{\lvert R_u \rvert}\sum_{i=1}^{K} \mathrm{rel}_u(i), \\
+\mathrm{AP@}K &= \frac{1}{\min(\lvert R_u \rvert, K)}\sum_{i=1}^{K} \mathrm{Precision@}i \cdot \mathrm{rel}_u(i),
+\end{align}
+each averaged over the evaluated users; the mean of AP@$K$ is the Mean Average Precision (MAP@$K$) \cite{herlocker2004,manning2008}. Precision measures how many of the five recommendations are relevant, recall how many of the relevant products are found, and MAP additionally rewards placing the relevant products near the top of the list. We also report the hit rate (HR@5), the share of users with at least one relevant recommendation.
+
+A user can be evaluated if he or she has a profile and at least one relevant test product. This holds for 43,270 of the 51,489 users, who have 1.46 relevant test products on average. This number bounds the attainable precision: even a perfect recommender cannot exceed a Precision@5 of about $1.46/5 \approx 0.29$.
+
+\subsection{Evaluation Protocols}
+Two protocols are used.
+
+\textit{Full ranking.} The five recommendations are chosen among all products the user has not rated in the training set, that is, among roughly 7,130 candidates. This is exactly the task solved by the GUI and the primary result of this paper.
+
+\textit{99 sampled negatives.} For every user, the candidate set is restricted to the relevant test products plus 99 products drawn at random among those that the user did not rate in the training set and that are not relevant test products. The model ranks these candidates and the top five are evaluated. This protocol is widely used in the literature \cite{he2017}. It is much easier than full ranking, so its values are higher, and it measures a different ability: ranking a relevant product above random ones. Sampled metrics can order models differently from full-ranking metrics \cite{krichene2020}, which is why we report it as a complement and not as a replacement.
+
+\subsection{Compared Models}
+The final model is compared with two baselines and four variants.
+\begin{itemize}
+\item \textit{Random}: five unseen products drawn uniformly at random.
+\item \textit{Most popular}: the five unseen products liked by the largest number of training users; the same list for everyone, apart from the exclusion of known products.
+\item \textit{CB: title}: the content-based model with the title as the only field.
+\item \textit{CB: title + categories + brand}: without feature list and description.
+\item \textit{CB: all fields, counts}: all fields, but raw term counts (Count Vectorizer) instead of TF-IDF weights.
+\item \textit{CB: all fields, no recency}: all fields and TF-IDF, but a plain mean profile ($\gamma = 1$).
+\item \textit{CB: all fields (final)}: the model of Section~\ref{sec:method}.
+\end{itemize}
+All content-based variants except the fourth use $\gamma = 0.25$.
+
+\subsection{Selection of the Recency Decay}
+\label{sec:validation}
+The recency decay $\gamma$ was selected without access to the test set. The training ratings were split per user by time into a fitting part (80\%) and a validation part (20\%), the model was fitted on the former and scored on the latter under the full-ranking protocol. Table~\ref{tab:validation} shows the result for 43,441 validation users. All three metrics improve steadily when the weight moves from the whole history ($\gamma = 1$) towards recent products, reach a plateau between $\gamma = 0.1$ and $\gamma = 0.5$, and drop slightly when only the last product is used ($\gamma = 0$). We chose $\gamma = 0.25$, which has the best Recall@5 and MAP@5.
+
+\begin{table}[t]
+\caption{Selection of the Recency Decay on the Validation Set (Full Ranking)}
+\label{tab:validation}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrr}
+\toprule
+$\gamma$ & Prec.@5 & Recall@5 & MAP@5 & HR@5 \\
+\midrule
+0 (last product only) & 0.0037 & 0.0159 & 0.0084 & 0.0183 \\
+0.1 & 0.0038 & 0.0161 & 0.0085 & 0.0186 \\
+\textbf{0.25} & \textbf{0.0038} & \textbf{0.0162} & \textbf{0.0086} & \textbf{0.0186} \\
+0.5 & 0.0038 & 0.0161 & 0.0085 & 0.0187 \\
+0.75 & 0.0036 & 0.0155 & 0.0077 & 0.0179 \\
+1 (plain mean) & 0.0031 & 0.0135 & 0.0063 & 0.0155 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Results on the Test Set}
+Table~\ref{tab:full} and Fig.~\ref{fig:performance} report the full-ranking results on the test set, and Table~\ref{tab:sampled} the results with 99 sampled negatives.
+
+\begin{table}[t]
+\caption{Test Results, Full Ranking (43,270 Users, 7,140 Products)}
+\label{tab:full}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrr}
+\toprule
+Model & Prec.@5 & Recall@5 & MAP@5 & HR@5 \\
+\midrule
+Random & 0.0002 & 0.0006 & 0.0003 & 0.0009 \\
+Most popular & 0.0058 & 0.0207 & 0.0105 & 0.0287 \\
+\midrule
+CB: title & 0.0035 & 0.0134 & 0.0070 & 0.0174 \\
+CB: title + cat. + brand & 0.0037 & 0.0139 & 0.0073 & 0.0181 \\
+CB: all fields, counts & 0.0035 & 0.0135 & 0.0072 & 0.0176 \\
+CB: all fields, no recency & 0.0032 & 0.0123 & 0.0055 & 0.0157 \\
+\textbf{CB: all fields (final)} & \textbf{0.0040} & \textbf{0.0152} & \textbf{0.0079} & \textbf{0.0199} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\caption{Test Results, 99 Sampled Negatives (43,270 Users)}
+\label{tab:sampled}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrr}
+\toprule
+Model & Prec.@5 & Recall@5 & MAP@5 & HR@5 \\
+\midrule
+Random & 0.0144 & 0.0504 & 0.0230 & 0.0709 \\
+Most popular & 0.0676 & 0.2372 & 0.1429 & 0.3063 \\
+\midrule
+CB: title & 0.0432 & 0.1564 & 0.0940 & 0.2018 \\
+CB: title + cat. + brand & 0.0425 & 0.1535 & 0.0929 & 0.1982 \\
+CB: all fields, counts & 0.0423 & 0.1531 & 0.0912 & 0.1975 \\
+CB: all fields, no recency & 0.0542 & 0.1915 & 0.1176 & 0.2480 \\
+CB: all fields (final) & 0.0471 & 0.1711 & 0.1045 & 0.2188 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig_performance.pdf}
+\caption{Precision@5, Recall@5 and MAP@5 of all models on the test set under the full-ranking protocol. The final content-based model is highlighted.}
+\label{fig:performance}
+\end{figure*}
+
+Under full ranking the final model obtains a Precision@5 of 0.0040, a Recall@5 of 0.0152 and a MAP@5 of 0.0079. At least one relevant product appears in the list of 2.0\% of the users. The test values are close to the validation values of Table~\ref{tab:validation}, which indicates that the selection of $\gamma$ did not overfit. The model is 22 times better than random recommendation in precision, 24 times in recall and 26 times in MAP. Among the content-based variants it is the best on every metric. It does not reach the popularity baseline, which obtains 0.0058, 0.0207 and 0.0105.
+
+With 99 sampled negatives the final model obtains a Precision@5 of 0.047, a Recall@5 of 0.171 and a MAP@5 of 0.105, and it places a relevant product in the top five for 21.9\% of the users, three times the rate of random ranking. The popularity baseline remains the strongest model and the three reduced variants remain below the final model, but one result changes: the plain mean profile is now better than the recency-weighted one.
+
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{What the Absolute Values Mean}
+The full-ranking values are small in absolute terms, and three properties of the task explain most of this. First, the precision is bounded by about 0.29, because an evaluated user has only 1.46 relevant test products while five products are recommended. Second, the model has to find these one or two products among more than 7,000 candidates; the random baseline shows how hard this is, with a Precision@5 of 0.0002. Third, the test set records only what the user actually bought and rated. A recommended product that the user would have liked but never bought counts as an error, so offline precision underestimates the usefulness of the list \cite{herlocker2004}. The example of Fig.~\ref{fig:gui} illustrates this: the five recommended wall mounts are clearly related to the user's last purchase, yet a user who has just bought a wall mount is unlikely to buy another one. The values should therefore be read relative to the baselines rather than on an absolute scale, and they depend on the size of the catalogue: a larger sample would give lower values with the same method.
+
+\subsection{Why the Popularity Baseline Is Stronger}
+A non-personalised list of the most popular products outperforms the content-based model under both protocols. This is a known phenomenon in top-N recommendation \cite{cremonesi2010} and has two causes here. The purchases in consumer electronics are concentrated on a few very popular products: the most rated product of the sample has 2,651 ratings while the median product has 33. Recommending best-sellers is therefore often right, regardless of the user. In addition, the popularity baseline benefits from the way the data is split. The split is made per user, so the popularity counts include ratings that other users gave after the test period of a given user; the baseline thus knows which products became popular later. The content-based model uses no data from other users and gains nothing from this.
+
+More fundamentally, content similarity retrieves \textit{substitutes}, products of the same kind as those the user already owns, whereas the next purchase is frequently a \textit{complement}: a memory card after a camera, a case after a tablet \cite{mcauley2015}. A complement shares few terms with the product it accompanies, so a purely content-based model cannot rank it highly. This is the over-specialisation problem described in the literature \cite{lops2011}, and it sets a limit that better text processing alone cannot remove.
+
+\subsection{Effect of the Content Fields and of TF-IDF}
+The title alone already carries most of the useful signal: a model that uses only titles reaches 87\% of the precision of the final model. Adding the category path and the brand increases the full-ranking precision from 0.0035 to 0.0037, and adding the feature list and the description increases it further to 0.0040. Replacing TF-IDF weights by raw term counts reduces the precision from 0.0040 to 0.0035 and the MAP from 0.0079 to 0.0072. This confirms the benefit of down-weighting terms that occur in many products, such as \textit{compatible} or \textit{high quality}, which carry little information about what a product is.
+
+\subsection{Effect of the Recency Weighting}
+Under full ranking, weighting recent products more strongly raises the precision by 27\% (from 0.0032 to 0.0040) and the MAP by 44\% (from 0.0055 to 0.0079) compared with the plain mean profile. A plain mean of products from unrelated categories, for instance a monitor, a network cable and a sound bar, lies between the categories and is close to none of them; a profile dominated by the latest purchase points to a definite region of the product space.
+
+With 99 sampled negatives the effect is reversed: the plain mean profile obtains a Precision@5 of 0.054 against 0.047. The two protocols ask different questions. Distinguishing a relevant product from 99 random ones only requires knowing the broad interests of the user, and a profile built from the whole history covers more of them. Placing a relevant product in the top five among 7,000 candidates requires a precise guess, and the most recent interest is the best single guess. The disagreement is an example of the inconsistency of sampled metrics reported by Krichene and Rendle \cite{krichene2020}. Because the GUI solves the full-ranking task, we keep the recency-weighted profile.
+
+\subsection{Limitations}
+Several limitations should be noted. The $k$-core filter restricts the sample to frequently rated products, so the results describe the popular part of the catalogue, and the long tail, where content-based methods are expected to be most useful, is not evaluated. Relevance is defined by a fixed threshold of four stars although 83\% of all ratings are positive, which makes the ratings a weak indicator of preference. Users without a liked product receive no recommendation. Stemming and the removal of single-character tokens damage some product names and model numbers, as the example ``D-Link'' $\rightarrow$ ``link'' shows. Finally, the evaluation is offline; whether the recommendations are useful to real customers could only be established with a user study or an online experiment.
+
+\section{Conclusion and Future Work}
+\label{sec:conclusion}
+We built a content-based recommender system for the Electronics category of Amazon Reviews'23. Products are represented by TF-IDF vectors of their title, category path, brand, feature list and description; users are represented by a recency-weighted mean of the vectors of the products they liked; and the five unseen products with the highest cosine similarity to the profile are recommended. The system is accessible through a graphical interface that takes a user ID and displays the recommendations together with the liked products on which they are based.
+
+On a sample of 51,489 users and 7,140 products, the system reaches a Precision@5 of 0.0040, a Recall@5 of 0.0152 and a MAP@5 of 0.0079 when ranking all products, and 0.047, 0.171 and 0.105 when each relevant product competes with 99 sampled ones. It is more than twenty times better than random recommendation, and both TF-IDF weighting and the recency-weighted profile improve the full-ranking results. It remains below a popularity baseline, because purchases in this domain are concentrated on best-sellers and because users often buy complements rather than substitutes of what they own.
+
+These findings suggest several directions for future work. The most direct one is a hybrid system \cite{burke2002} that combines the content score with popularity or collaborative signals, which would address the main weakness observed here. Dense sentence embeddings \cite{reimers2019} could replace TF-IDF vectors to capture similarity between products that are described with different words. Information on complementary products, such as the ``bought together'' links of the dataset, could be used to recommend accessories instead of substitutes. The review texts and product images offer further content that was not used. Finally, an evaluation on the long tail of the catalogue and with a global temporal split would give a more complete picture of where content-based filtering is most valuable.
+
+\begin{thebibliography}{00}
+\bibitem{hou2024} Y. Hou, J. Li, Z. He, A. Yan, X. Chen, and J. McAuley, ``Bridging language and items for retrieval and recommendation,'' \textit{arXiv preprint arXiv:2403.03952}, 2024.
+\bibitem{adomavicius2005} G. Adomavicius and A. Tuzhilin, ``Toward the next generation of recommender systems: A survey of the state-of-the-art and possible extensions,'' \textit{IEEE Trans. Knowl. Data Eng.}, vol. 17, no. 6, pp. 734--749, Jun. 2005.
+\bibitem{pazzani2007} M. J. Pazzani and D. Billsus, ``Content-based recommendation systems,'' in \textit{The Adaptive Web}, P. Brusilovsky, A. Kobsa, and W. Nejdl, Eds. Berlin, Germany: Springer, 2007, pp. 325--341.
+\bibitem{lops2011} P. Lops, M. de Gemmis, and G. Semeraro, ``Content-based recommender systems: State of the art and trends,'' in \textit{Recommender Systems Handbook}, F. Ricci, L. Rokach, B. Shapira, and P. B. Kantor, Eds. Boston, MA, USA: Springer, 2011, pp. 73--105.
+\bibitem{pedregosa2011} F. Pedregosa \textit{et al.}, ``Scikit-learn: Machine learning in Python,'' \textit{J. Mach. Learn. Res.}, vol. 12, pp. 2825--2830, 2011.
+\bibitem{porter1980} M. F. Porter, ``An algorithm for suffix stripping,'' \textit{Program}, vol. 14, no. 3, pp. 130--137, 1980.
+\bibitem{bird2009} S. Bird, E. Klein, and E. Loper, \textit{Natural Language Processing with Python}. Sebastopol, CA, USA: O'Reilly Media, 2009.
+\bibitem{salton1988} G. Salton and C. Buckley, ``Term-weighting approaches in automatic text retrieval,'' \textit{Inf. Process. Manage.}, vol. 24, no. 5, pp. 513--523, 1988.
+\bibitem{manning2008} C. D. Manning, P. Raghavan, and H. Sch\"{u}tze, \textit{Introduction to Information Retrieval}. Cambridge, U.K.: Cambridge Univ. Press, 2008.
+\bibitem{streamlit} Streamlit Inc., ``Streamlit: A faster way to build and share data apps.'' [Online]. Available: \url{https://streamlit.io}
+\bibitem{herlocker2004} J. L. Herlocker, J. A. Konstan, L. G. Terveen, and J. T. Riedl, ``Evaluating collaborative filtering recommender systems,'' \textit{ACM Trans. Inf. Syst.}, vol. 22, no. 1, pp. 5--53, Jan. 2004.
+\bibitem{he2017} X. He, L. Liao, H. Zhang, L. Nie, X. Hu, and T.-S. Chua, ``Neural collaborative filtering,'' in \textit{Proc. 26th Int. Conf. World Wide Web (WWW)}, 2017, pp. 173--182.
+\bibitem{krichene2020} W. Krichene and S. Rendle, ``On sampled metrics for item recommendation,'' in \textit{Proc. 26th ACM SIGKDD Int. Conf. Knowl. Discovery Data Mining (KDD)}, 2020, pp. 1748--1757.
+\bibitem{cremonesi2010} P. Cremonesi, Y. Koren, and R. Turrin, ``Performance of recommender algorithms on top-N recommendation tasks,'' in \textit{Proc. 4th ACM Conf. Recommender Syst. (RecSys)}, 2010, pp. 39--46.
+\bibitem{mcauley2015} J. McAuley, C. Targett, Q. Shi, and A. van den Hengel, ``Image-based recommendations on styles and substitutes,'' in \textit{Proc. 38th Int. ACM SIGIR Conf. Res. Develop. Inf. Retrieval}, 2015, pp. 43--52.
+\bibitem{burke2002} R. Burke, ``Hybrid recommender systems: Survey and experiments,'' \textit{User Model. User-Adapt. Interact.}, vol. 12, no. 4, pp. 331--370, 2002.
+\bibitem{reimers2019} N. Reimers and I. Gurevych, ``Sentence-BERT: Sentence embeddings using Siamese BERT-networks,'' in \textit{Proc. Conf. Empirical Methods Natural Lang. Process. (EMNLP)}, 2019, pp. 3982--3992.
+\end{thebibliography}
+
+\end{document}

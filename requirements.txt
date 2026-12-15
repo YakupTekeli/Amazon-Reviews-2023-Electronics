@@ -1,0 +1,10 @@
+# Tested with Python 3.13. The lower bounds are the oldest versions the
+# project was verified with; newer versions work as well.
+pandas>=2.2.3
+numpy>=2.1
+scipy>=1.14
+scikit-learn>=1.5
+pyarrow>=18
+streamlit>=1.50
+nltk>=3.9          # only needed by src/prepare_data.py
+matplotlib>=3.9    # only needed by src/make_figures.py

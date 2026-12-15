@@ -1,0 +1,50 @@
+{
+  "five_core": {
+    "users": 1641026,
+    "items": 368228,
+    "ratings": 15473536,
+    "rows_with_missing_values": 0,
+    "duplicate_pairs_removed": 0
+  },
+  "metadata": {
+    "items_in_ratings": 368228,
+    "items_with_metadata": 368228,
+    "missing_percent": {
+      "title": 0.0,
+      "main_category": 1.8,
+      "categories": 5.01,
+      "store": 0.24,
+      "brand": 0.24,
+      "features": 15.93,
+      "description": 43.98,
+      "price": 55.67,
+      "average_rating": 0.0,
+      "rating_number": 0.0
+    }
+  },
+  "drawn": {
+    "users": 200000,
+    "items": 285370,
+    "ratings": 1886445
+  },
+  "sample": {
+    "users": 51489,
+    "evaluable_users": 43270,
+    "items": 7140,
+    "ratings": 407416,
+    "train_ratings": 328682,
+    "test_ratings": 78734,
+    "items_only_in_test": 0,
+    "density_percent": 0.1108,
+    "positive_share_percent": 83.39,
+    "mean_ratings_per_user": 7.91,
+    "median_ratings_per_user": 6.0,
+    "rating_distribution": {
+      "1.0": 26186,
+      "2.0": 16045,
+      "3.0": 25438,
+      "4.0": 56107,
+      "5.0": 283640
+    }
+  }
+}
